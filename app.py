@@ -92,6 +92,30 @@ class Rental(db.Model):
     )
 
 
+# ---------------- BOOKING MODEL ----------------
+# Booking is linked to an existing generator; it never creates a duplicate.
+class Booking(db.Model):
+    __tablename__ = "booking"
+
+    id = db.Column(db.Integer, primary_key=True)
+    genset_id = db.Column(
+        db.Integer, db.ForeignKey("genset.id"), nullable=False, index=True
+    )
+    customer_name = db.Column(db.String(120), nullable=False)
+    mobile = db.Column(db.String(20))
+    address = db.Column(db.Text)
+    booking_date = db.Column(db.Date, nullable=False, default=date.today)
+    expected_delivery_date = db.Column(db.Date)
+    advance = db.Column(db.Float, default=0)
+    notes = db.Column(db.Text)
+    status = db.Column(db.String(20), default="BOOKED", index=True)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    generator = db.relationship(
+        "Genset", backref=db.backref("booking_records", lazy=True)
+    )
+
+
 with app.app_context():
     # Creates only missing tables. It does not drop or reset existing records.
     db.create_all()
@@ -158,7 +182,10 @@ def get_kva_stats():
         ).label("delivered"),
         func.sum(
             case((Genset.status == "ON RENT", 1), else_=0)
-        ).label("on_rent")
+        ).label("on_rent"),
+        func.sum(
+            case((Genset.status == "BOOKED", 1), else_=0)
+        ).label("booked")
     ).group_by(Genset.kva).order_by(Genset.kva).all()
 
     return [{
@@ -166,7 +193,8 @@ def get_kva_stats():
         "total": row.total or 0,
         "in_shop": row.in_shop or 0,
         "delivered": row.delivered or 0,
-        "on_rent": row.on_rent or 0
+        "on_rent": row.on_rent or 0,
+        "booked": row.booked or 0
     } for row in rows]
 
 
@@ -196,6 +224,7 @@ def index():
     in_shop = Genset.query.filter_by(status="IN SHOP").count()
     delivered = Genset.query.filter_by(status="DELIVERED").count()
     on_rent = Genset.query.filter_by(status="ON RENT").count()
+    booked = Genset.query.filter_by(status="BOOKED").count()
 
     delivered_amount = db.session.query(
         func.coalesce(func.sum(Genset.amount), 0)
@@ -215,6 +244,7 @@ def index():
         in_shop=in_shop,
         delivered=delivered,
         on_rent=on_rent,
+        booked=booked,
         delivered_amount=delivered_amount,
         active_rental_balance=active_rental_balance,
         latest=latest,
@@ -278,6 +308,7 @@ def records():
     in_search = request.args.get("in_search", "").strip()
     del_search = request.args.get("del_search", "").strip()
     rent_search = request.args.get("rent_search", "").strip()
+    booked_search = request.args.get("booked_search", "").strip()
 
     in_query = apply_record_search(
         Genset.query.filter_by(status="IN SHOP"), in_search
@@ -287,6 +318,9 @@ def records():
     )
     rent_query = apply_record_search(
         Genset.query.filter_by(status="ON RENT"), rent_search
+    )
+    booked_query = apply_record_search(
+        Genset.query.filter_by(status="BOOKED"), booked_search
     )
 
     in_records = in_query.order_by(
@@ -300,10 +334,14 @@ def records():
     rent_records = rent_query.order_by(
         desc(Genset.entry_date), desc(Genset.id)
     ).all()
+    booked_records = booked_query.order_by(
+        desc(Genset.entry_date), desc(Genset.id)
+    ).all()
 
     in_count = Genset.query.filter_by(status="IN SHOP").count()
     del_count = Genset.query.filter_by(status="DELIVERED").count()
     on_rent_count = Genset.query.filter_by(status="ON RENT").count()
+    booked_count = Genset.query.filter_by(status="BOOKED").count()
     total_count = Genset.query.count()
 
     active_rentals = {
@@ -316,13 +354,17 @@ def records():
         in_records=in_records,
         del_records=del_records,
         rent_records=rent_records,
+        booked_records=booked_records,
         active_rentals=active_rentals,
+        active_bookings={b.genset_id: b for b in Booking.query.filter_by(status="BOOKED").all()},
         in_search=in_search,
         del_search=del_search,
         rent_search=rent_search,
+        booked_search=booked_search,
         in_count=in_count,
         del_count=del_count,
         on_rent_count=on_rent_count,
+        booked_count=booked_count,
         total_count=total_count
     )
 
@@ -360,7 +402,7 @@ def edit(id):
                 ).strip()
 
             # Keep rental status controlled by the Rent/Return workflow.
-            if record.status != "ON RENT":
+            if record.status not in ["ON RENT", "BOOKED"]:
                 new_status = request.form.get("status", record.status)
                 if new_status in ["IN SHOP", "DELIVERED"]:
                     record.status = new_status
@@ -661,6 +703,155 @@ def rentals():
     )
 
 
+# ---------------- BOOK EXISTING GENERATOR ----------------
+
+@app.route("/book/<int:genset_id>", methods=["GET", "POST"])
+def book_generator(genset_id):
+    generator = Genset.query.get_or_404(genset_id)
+
+    if generator.status != "IN SHOP":
+        flash("Only IN SHOP generators can be booked.", "error")
+        return redirect(url_for("records"))
+
+    if request.method == "POST":
+        try:
+            customer_name = request.form.get("customer_name", "").strip()
+            mobile = request.form.get("mobile", "").strip()
+            address = request.form.get("address", "").strip()
+            booking_date = parse_date(request.form.get("booking_date"))
+            delivery_date = parse_date(request.form.get("expected_delivery_date"))
+            advance = safe_float(request.form.get("advance"), -1)
+
+            if not customer_name:
+                raise ValueError("Customer name is required.")
+            if not booking_date:
+                raise ValueError("Please select booking date.")
+            if delivery_date and delivery_date < booking_date:
+                raise ValueError("Delivery date cannot be before booking date.")
+            if advance < 0:
+                raise ValueError("Advance cannot be negative.")
+
+            booking = Booking(
+                genset_id=generator.id,
+                customer_name=customer_name,
+                mobile=mobile,
+                address=address,
+                booking_date=booking_date,
+                expected_delivery_date=delivery_date,
+                advance=advance,
+                notes=request.form.get("notes", "").strip(),
+                status="BOOKED"
+            )
+            generator.status = "BOOKED"
+            db.session.add(booking)
+            db.session.commit()
+            flash("Generator booking saved! Generator is still in the shop.", "success")
+            return redirect(url_for("bookings"))
+
+        except ValueError as error:
+            db.session.rollback()
+            flash(str(error), "error")
+
+    return render_template(
+        "booking.html", generator=generator, booking=None,
+        today=date.today().isoformat()
+    )
+
+
+# ---------------- ALL BOOKINGS ----------------
+
+@app.route("/bookings")
+def bookings():
+    active = Booking.query.filter_by(status="BOOKED").order_by(
+        desc(Booking.booking_date), desc(Booking.id)
+    ).all()
+    history = Booking.query.filter(Booking.status != "BOOKED").order_by(
+        desc(Booking.created_at), desc(Booking.id)
+    ).all()
+    available_generators = Genset.query.filter_by(status="IN SHOP").order_by(
+        Genset.kva, Genset.id
+    ).all()
+    return render_template(
+        "bookings.html", active=active, history=history,
+        available_generators=available_generators
+    )
+
+
+# ---------------- EDIT BOOKING ----------------
+
+@app.route("/booking/edit/<int:booking_id>", methods=["GET", "POST"])
+def edit_booking(booking_id):
+    booking = Booking.query.get_or_404(booking_id)
+    if booking.status != "BOOKED":
+        flash("Only active bookings can be edited.", "error")
+        return redirect(url_for("bookings"))
+
+    if request.method == "POST":
+        try:
+            customer_name = request.form.get("customer_name", "").strip()
+            booking_date = parse_date(request.form.get("booking_date"))
+            delivery_date = parse_date(request.form.get("expected_delivery_date"))
+            advance = safe_float(request.form.get("advance"), -1)
+            if not customer_name or not booking_date:
+                raise ValueError("Customer name and booking date are required.")
+            if delivery_date and delivery_date < booking_date:
+                raise ValueError("Delivery date cannot be before booking date.")
+            if advance < 0:
+                raise ValueError("Advance cannot be negative.")
+
+            booking.customer_name = customer_name
+            booking.mobile = request.form.get("mobile", "").strip()
+            booking.address = request.form.get("address", "").strip()
+            booking.booking_date = booking_date
+            booking.expected_delivery_date = delivery_date
+            booking.advance = advance
+            booking.notes = request.form.get("notes", "").strip()
+            db.session.commit()
+            flash("Booking updated successfully!", "success")
+            return redirect(url_for("bookings"))
+        except ValueError as error:
+            db.session.rollback()
+            flash(str(error), "error")
+
+    return render_template(
+        "booking.html", generator=booking.generator, booking=booking,
+        today=date.today().isoformat()
+    )
+
+
+# ---------------- CANCEL BOOKING ----------------
+
+@app.route("/booking/cancel/<int:booking_id>", methods=["POST"])
+def cancel_booking(booking_id):
+    booking = Booking.query.get_or_404(booking_id)
+    if booking.status == "BOOKED":
+        booking.status = "CANCELLED"
+        if booking.generator and booking.generator.status == "BOOKED":
+            booking.generator.status = "IN SHOP"
+        db.session.commit()
+        flash("Booking cancelled. Generator is now IN SHOP.", "success")
+    return redirect(url_for("bookings"))
+
+
+# ---------------- DELIVER BOOKED GENERATOR ----------------
+
+@app.route("/booking/deliver/<int:booking_id>", methods=["POST"])
+def deliver_booking(booking_id):
+    booking = Booking.query.get_or_404(booking_id)
+    if booking.status != "BOOKED" or not booking.generator or booking.generator.status != "BOOKED":
+        flash("This booking is not active.", "error")
+        return redirect(url_for("bookings"))
+
+    delivery_date = parse_datetime(request.form.get("exit_date")) or datetime.now()
+    booking.status = "DELIVERED"
+    booking.generator.status = "DELIVERED"
+    booking.generator.exit_date = delivery_date
+    booking.generator.delivered_to = booking.customer_name
+    db.session.commit()
+    flash("Booked generator marked as DELIVERED.", "success")
+    return redirect(url_for("bookings"))
+
+
 # ---------------- DELETE DELIVERED GENERATOR ONLY ----------------
 
 @app.route("/delete/<int:id>", methods=["POST"])
@@ -670,9 +861,10 @@ def delete(id):
     if record.status == "DELIVERED":
         # Keep rental history intact: do not delete a generator linked to rentals.
         past_rentals = Rental.query.filter_by(genset_id=record.id).count()
-        if past_rentals:
+        past_bookings = Booking.query.filter_by(genset_id=record.id).count()
+        if past_rentals or past_bookings:
             flash(
-                "This generator has rental history, so it cannot be deleted. "
+                "This generator has rental or booking history, so it cannot be deleted. "
                 "Its history is being preserved.",
                 "error"
             )
