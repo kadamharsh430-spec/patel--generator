@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% if booking %}Edit Booking{% else %}New Booking{% endif %} | Patel Generator</title>
+<style>
+:root{--bg:#07111f;--panel:#102238;--panel2:#0b1a2b;--line:#24415d;--text:#eaf4ff;--muted:#9bb0c7;--cyan:#22d3ee;--blue:#38bdf8;--red:#fb7185}
+*{box-sizing:border-box}body{margin:0;padding:24px;background:radial-gradient(circle at top right,#12304a 0,#07111f 48%);color:var(--text);font-family:Inter,Arial,sans-serif}.wrap{max-width:850px;margin:auto}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px;flex-wrap:wrap}.top h1{margin:0;font-size:26px}.muted{color:var(--muted);font-size:14px}.btn{display:inline-block;text-decoration:none;border:0;border-radius:10px;padding:11px 16px;background:var(--cyan);color:#03202a;font-weight:800;cursor:pointer}.card{background:linear-gradient(145deg,var(--panel),var(--panel2));border:1px solid var(--line);border-radius:18px;padding:24px;box-shadow:0 16px 40px #0005}.generator{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}.chip{padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:#071827;color:#b9d8ed;font-size:13px}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}.field{display:flex;flex-direction:column;gap:7px}.field.full{grid-column:1/-1}label{font-size:13px;color:#b9cde0;font-weight:700}input,textarea{width:100%;padding:13px;border:1px solid #294762;border-radius:10px;background:#071827;color:var(--text);font:inherit;outline:none}input:focus,textarea:focus{border-color:var(--cyan)}textarea{min-height:95px;resize:vertical}.actions{display:flex;gap:10px;margin-top:22px;flex-wrap:wrap}.secondary{background:#203b54;color:var(--text);text-decoration:none;border-radius:10px;padding:11px 16px;font-weight:700}.flash{padding:12px 14px;border-radius:10px;background:#42202b;border:1px solid #9f4056;margin-bottom:15px}.hint{color:var(--muted);font-size:12px;margin-top:5px}
+@media(max-width:620px){body{padding:14px}.card{padding:17px}.grid{grid-template-columns:1fr}.field.full{grid-column:auto}.top h1{font-size:22px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><div><h1>{% if booking %}EDIT BOOKING{% else %}NEW GENERATOR BOOKING{% endif %}</h1><div class="muted">PATEL GENERATOR · Generator stays in the shop until delivery</div></div><a class="secondary" href="{{ url_for('bookings') }}">← All Bookings</a></div>
+  {% with messages=get_flashed_messages(with_categories=true) %}{% for category,message in messages %}<div class="flash">{{ message }}</div>{% endfor %}{% endwith %}
+  <div class="card">
+    <div class="generator">
+      <span class="chip">Generator #{{ generator.id }}</span><span class="chip">{{ generator.kva or 'KVA not set' }} KVA</span><span class="chip">{{ generator.company or 'Company not set' }}</span><span class="chip">Serial: {{ generator.serial or '—' }}</span>
+    </div>
+    <form method="POST" action="{% if booking %}{{ url_for('edit_booking', booking_id=booking.id) }}{% else %}{{ url_for('book_generator', genset_id=generator.id) }}{% endif %}">
+      <div class="grid">
+        <div class="field"><label>Customer Name *</label><input name="customer_name" required value="{{ booking.customer_name if booking else '' }}" placeholder="Enter customer name"></div>
+        <div class="field"><label>Mobile Number</label><input name="mobile" inputmode="numeric" value="{{ booking.mobile if booking else '' }}" placeholder="Enter mobile number"></div>
+        <div class="field full"><label>Address</label><textarea name="address" placeholder="Customer address">{{ booking.address if booking else '' }}</textarea></div>
+        <div class="field"><label>Booking Date *</label><input type="date" name="booking_date" required value="{{ booking.booking_date.isoformat() if booking else today }}"></div>
+        <div class="field"><label>Expected Delivery Date</label><input type="date" name="expected_delivery_date" min="{{ booking.booking_date.isoformat() if booking else today }}" value="{{ booking.expected_delivery_date.isoformat() if booking and booking.expected_delivery_date else '' }}"></div>
+        <div class="field"><label>Advance Received (₹)</label><input type="number" min="0" step="0.01" name="advance" value="{{ booking.advance if booking else '0' }}"></div>
+        <div class="field full"><label>Notes</label><textarea name="notes" placeholder="Any booking details...">{{ booking.notes if booking else '' }}</textarea></div>
+      </div>
+      <div class="hint">No total amount or pending amount is tracked in this booking form.</div>
+      <div class="actions"><button class="btn" type="submit">{% if booking %}UPDATE BOOKING{% else %}CONFIRM BOOKING{% endif %}</button><a class="secondary" href="{{ url_for('bookings') }}">Cancel</a></div>
+    </form>
+  </div>
+</div>
+</body>
+</html>
