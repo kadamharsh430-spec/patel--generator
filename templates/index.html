@@ -72,6 +72,7 @@ a:hover{background:#17618a}
 .red{color:#fb7185!important}
 .orange{color:#fbbf24!important}
 .purple{color:#c084fc!important}
+.blue{color:#38bdf8!important}
 
 .section{margin-top:30px}
 
@@ -114,9 +115,7 @@ th,td{
 
 th{color:#42d9ff}
 
-.status{
-    font-weight:bold
-}
+.status{font-weight:bold}
 
 @media(max-width:600px){
     body{padding:12px}
@@ -136,11 +135,11 @@ th{color:#42d9ff}
     <div class="buttons">
         <a href="{{ url_for('entry') }}">+ New Entry</a>
         <a href="{{ url_for('records') }}">All Records</a>
+        <a href="{{ url_for('bookings') }}">Booking Management</a>
         <a href="{{ url_for('rentals') }}">Rental Management</a>
         <a href="{{ url_for('customers') }}">Customers</a>
     </div>
 </header>
-
 
 <!-- DASHBOARD COUNTS -->
 
@@ -154,6 +153,11 @@ th{color:#42d9ff}
     <div class="card">
         <small>IN SHOP</small>
         <h2 class="green">{{ in_shop }}</h2>
+    </div>
+
+    <div class="card">
+        <small>BOOKED</small>
+        <h2 class="blue">{{ booked }}</h2>
     </div>
 
     <div class="card">
@@ -180,7 +184,6 @@ th{color:#42d9ff}
 
 </div>
 
-
 <!-- KVA WISE COUNT -->
 
 <section class="section">
@@ -201,6 +204,10 @@ th{color:#42d9ff}
         <b class="green">{{ item.in_shop }}</b>
     </p>
 
+    <p>BOOKED:
+        <b class="blue">{{ item.booked }}</b>
+    </p>
+
     <p>ON RENT:
         <b class="orange">{{ item.on_rent }}</b>
     </p>
@@ -219,7 +226,6 @@ th{color:#42d9ff}
 
 </div>
 </section>
-
 
 <!-- RECENT GENERATORS -->
 
@@ -256,13 +262,23 @@ th{color:#42d9ff}
     <td>{{ r.kva or '-' }}</td>
 
     <td class="status">
+
         {% if r.status == 'IN SHOP' %}
             <span class="green">IN SHOP</span>
+
+        {% elif r.status == 'BOOKED' %}
+            <span class="blue">BOOKED</span>
+
         {% elif r.status == 'ON RENT' %}
             <span class="orange">ON RENT</span>
-        {% else %}
+
+        {% elif r.status == 'DELIVERED' %}
             <span class="red">DELIVERED</span>
+
+        {% else %}
+            {{ r.status }}
         {% endif %}
+
     </td>
 
     <td>
