@@ -273,9 +273,9 @@ def entry():
                 )
 
                 new_records.append(Genset(
-                    customer=request.form.get("customer", "").strip(),
-                    mobile=request.form.get("mobile", "").strip(),
-                    address=request.form.get("address", "").strip(),
+                    customer="",
+                    mobile="",
+                    address="",
                     company=request.form.get("company", "").strip(),
                     model=request.form.get("model", "").strip(),
                     serial=serial,
@@ -377,9 +377,15 @@ def edit(id):
 
     if request.method == "POST":
         try:
-            record.customer = request.form.get("customer", "").strip()
-            record.mobile = request.form.get("mobile", "").strip()
-            record.address = request.form.get("address", "").strip()
+            if record.status == "DELIVERED":
+                record.customer = request.form.get("customer", "").strip()
+                record.mobile = request.form.get("mobile", "").strip()
+                record.address = request.form.get("address", "").strip()
+                record.delivered_to = request.form.get("delivered_to", "").strip()
+                edited_delivery_date = parse_datetime(request.form.get("exit_date"))
+                if edited_delivery_date:
+                    record.exit_date = edited_delivery_date
+
             record.company = request.form.get("company", "").strip()
             record.model = request.form.get("model", "").strip()
             record.serial = request.form.get("serial", "").strip()
@@ -392,26 +398,7 @@ def edit(id):
             if new_entry_date:
                 record.entry_date = new_entry_date
 
-            # Delivered records can have their delivery details edited.
-            if record.status == "DELIVERED":
-                record.exit_date = parse_datetime(
-                    request.form.get("exit_date")
-                ) or record.exit_date
-                record.delivered_to = request.form.get(
-                    "delivered_to", ""
-                ).strip()
-
-            # Keep rental status controlled by the Rent/Return workflow.
-            if record.status not in ["ON RENT", "BOOKED"]:
-                new_status = request.form.get("status", record.status)
-                if new_status in ["IN SHOP", "DELIVERED"]:
-                    record.status = new_status
-
-                if record.status == "IN SHOP":
-                    record.exit_date = None
-                    record.delivered_to = ""
-                elif record.status == "DELIVERED" and not record.exit_date:
-                    record.exit_date = datetime.now()
+            # Status transitions are handled by the dedicated booking/rental/delivery actions.
 
             db.session.commit()
             flash("Generator updated successfully!", "success")
@@ -440,25 +427,31 @@ def details(id):
 
 # ---------------- DELIVER GENERATOR ----------------
 
-@app.route("/deliver/<int:id>", methods=["POST"])
+@app.route("/deliver/<int:id>", methods=["GET", "POST"])
 def deliver(id):
     record = Genset.query.get_or_404(id)
 
-    if record.status == "IN SHOP":
-        record.status = "DELIVERED"
-        record.exit_date = parse_datetime(
-            request.form.get("exit_date")
-        ) or datetime.now()
-        record.delivered_to = request.form.get(
-            "delivered_to", ""
-        ).strip() or record.customer
-
-        db.session.commit()
-        flash("Generator marked as delivered!", "success")
-    else:
+    if record.status != "IN SHOP":
         flash("Only IN SHOP generators can be delivered.", "error")
+        return redirect(url_for("records"))
 
-    return redirect(url_for("records"))
+    if request.method == "POST":
+        customer_name = request.form.get("customer", "").strip()
+        if not customer_name:
+            flash("Customer name is required to complete delivery.", "error")
+            return render_template("delivery.html", record=record, now_value=datetime.now().strftime("%Y-%m-%dT%H:%M"))
+
+        record.customer = customer_name
+        record.mobile = request.form.get("mobile", "").strip()
+        record.address = request.form.get("address", "").strip()
+        record.delivered_to = request.form.get("delivered_to", "").strip() or customer_name
+        record.exit_date = parse_datetime(request.form.get("exit_date")) or datetime.now()
+        record.status = "DELIVERED"
+        db.session.commit()
+        flash("Generator delivered. Customer and delivery details saved permanently.", "success")
+        return redirect(url_for("records"))
+
+    return render_template("delivery.html", record=record, now_value=datetime.now().strftime("%Y-%m-%dT%H:%M"))
 
 
 # ---------------- RENT GENERATOR ----------------
@@ -846,6 +839,9 @@ def deliver_booking(booking_id):
     booking.status = "DELIVERED"
     booking.generator.status = "DELIVERED"
     booking.generator.exit_date = delivery_date
+    booking.generator.customer = booking.customer_name
+    booking.generator.mobile = booking.mobile or ""
+    booking.generator.address = booking.address or ""
     booking.generator.delivered_to = booking.customer_name
     db.session.commit()
     flash("Booked generator marked as DELIVERED.", "success")
@@ -901,6 +897,10 @@ def customers():
         Genset.customer,
         Genset.mobile,
         func.count(Genset.id).label("total")
+    ).filter(
+        Genset.status == "DELIVERED",
+        Genset.customer.isnot(None),
+        Genset.customer != ""
     ).group_by(
         Genset.customer,
         Genset.mobile
